@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://astrbar.local/schemas/message-send.schema.json",
+  "title": "AstrBar message.send payload",
+  "type": "object",
+  "required": [
+    "parts"
+  ],
+  "properties": {
+    "user_name": {
+      "type": "string"
+    },
+    "parts": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "text"
+            ],
+            "properties": {
+              "type": {
+                "enum": [
+                  "text",
+                  "plain"
+                ]
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "attachment_id"
+            ],
+            "properties": {
+              "type": {
+                "enum": [
+                  "image",
+                  "audio",
+                  "record",
+                  "video",
+                  "file"
+                ]
+              },
+              "attachment_id": {
+                "type": "string"
+              },
+              "filename": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "message_id"
+            ],
+            "properties": {
+              "type": {
+                "const": "reply"
+              },
+              "message_id": {
+                "type": [
+                  "string",
+                  "integer"
+                ]
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": true
+          }
+        ]
+      }
+    }
+  },
+  "additionalProperties": true
+}

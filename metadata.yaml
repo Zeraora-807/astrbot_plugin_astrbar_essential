@@ -1,0 +1,8 @@
+name: astrbot_plugin_astrbar_essential
+display_name: AstrBar Essential
+desc: AstrBar 桌面客户端的平台适配器与 AstrBar Protocol v1 网关。
+short_desc: 将 AstrBar 作为原生消息平台接入 AstrBot。
+version: v1.0.0
+author: Genarch
+repo: https://github.com/Genarch/astrbot_plugin_astrbar_essential
+astrbot_version: ">=4.25,<5"
