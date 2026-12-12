@@ -22,6 +22,7 @@ class AstrBarConnection:
     presence: dict[str, Any] = field(default_factory=dict)
     connected_at: float = field(default_factory=time.monotonic)
     last_seen: float = field(default_factory=time.monotonic)
+    replay_queue: asyncio.Queue[tuple[set[str], int]] = field(default_factory=asyncio.Queue)
     _sequence: int = 0
     _send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 

@@ -69,6 +69,8 @@ class AstrBarStorage:
                 );
                 CREATE INDEX IF NOT EXISTS idx_deliveries_session_status
                     ON deliveries(session_id, status);
+                CREATE INDEX IF NOT EXISTS idx_deliveries_replay
+                    ON deliveries(created_at, event_id, device_id) WHERE status='pending';
                 """
             )
 
@@ -230,12 +232,23 @@ class AstrBarStorage:
                 (_now_iso(), event_id, device_id),
             )
 
+    async def delivery_high_water(self) -> int:
+        """Bound a reconnect pass even if senders keep adding new messages."""
+        async with self._lock:
+            return await asyncio.to_thread(self._delivery_high_water_sync)
+
+    def _delivery_high_water_sync(self) -> int:
+        with self._connect() as db:
+            return db.execute("SELECT COALESCE(MAX(rowid), 0) FROM deliveries").fetchone()[0]
+
     async def pending_deliveries(
         self,
         *,
         device_id: str,
         sessions: set[str],
         limit: int = 200,
+        after: tuple[str, str, str] | None = None,
+        through: int | None = None,
     ) -> list[dict[str, Any]]:
         if not sessions:
             return []
@@ -245,6 +258,8 @@ class AstrBarStorage:
                 device_id,
                 sorted(sessions),
                 limit,
+                after,
+                through,
             )
 
     def _pending_deliveries_sync(
@@ -252,26 +267,32 @@ class AstrBarStorage:
         device_id: str,
         sessions: list[str],
         limit: int,
+        after: tuple[str, str, str] | None,
+        through: int | None,
     ) -> list[dict[str, Any]]:
         placeholders = ",".join("?" for _ in sessions)
         now = _now_iso()
         query = f"""
-            SELECT event_id, device_id, session_id, envelope_json, attempts
+            SELECT event_id, device_id, session_id, envelope_json, attempts, created_at
             FROM deliveries
             WHERE status='pending'
               AND device_id IN (?, '')
               AND session_id IN ({placeholders})
               AND (expires_at IS NULL OR expires_at > ?)
-            ORDER BY created_at ASC
+              AND rowid <= ?
+              AND (created_at, event_id, device_id) > (?, ?, ?)
+            ORDER BY created_at, event_id, device_id
             LIMIT ?
         """
         with self._connect() as db:
             rows = db.execute(
                 query,
-                [device_id, *sessions, now, limit],
+                [device_id, *sessions, now, through if through is not None else 2**63 - 1,
+                 *(after or ("", "", "")), limit],
             ).fetchall()
         return [
             {
+                "cursor": (row["created_at"], row["event_id"], row["device_id"]),
                 "event_id": row["event_id"],
                 "device_id": row["device_id"],
                 "session_id": row["session_id"],

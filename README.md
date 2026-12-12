@@ -40,3 +40,9 @@ AstrBot/data/plugins/astrbot_plugin_astrbar_essential
 AstrBot >= 4.25, < 5
 Python >= 3.12
 ```
+
+## 离线重放
+
+每次连接或首次绑定会话时记录队列上界，按创建时间、事件 ID 和设备 ID 每页读取 200 条。后台任务负责发送，接收循环继续处理 ACK 和心跳。连接断开后停止重放，未确认消息将在后续连接中重试。客户端应按事件 ID 去重，协议不保证只投递一次。
+
+在仓库根目录运行 `PYTHONPATH=.. python -m pytest tests`（目录名为 `astrbot_plugin_astrbar_essential`）。测试使用临时 SQLite 和模拟 WebSocket。
