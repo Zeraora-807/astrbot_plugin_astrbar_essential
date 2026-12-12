@@ -100,6 +100,7 @@ class AstrBarGateway:
         )
         await websocket.prepare(request)
         connection: AstrBarConnection | None = None
+        replay: asyncio.Task | None = None
         try:
             first = await asyncio.wait_for(websocket.receive(), timeout=10)
             if first.type != WSMsgType.TEXT:
@@ -109,8 +110,7 @@ class AstrBarGateway:
                 raise ProtocolValidationError("client.hello must be the first event")
             connection = self._connection_from_hello(websocket, hello)
             await self.connections.register(connection)
-            for session in connection.sessions:
-                self.connections.bind_session(connection, session)
+            await self._queue_replay(connection, set(connection.sessions))
             await connection.send(
                 Envelope.create(
                     "server.welcome",
@@ -126,7 +126,8 @@ class AstrBarGateway:
                     },
                 )
             )
-            await self.connections.replay_pending(connection)
+            # Keep reading ACKs and heartbeats while draining a large backlog.
+            replay = asyncio.create_task(self._replay(connection))
             async for message in websocket:
                 if message.type == WSMsgType.TEXT:
                     connection.touch()
@@ -146,9 +147,26 @@ class AstrBarGateway:
             logger.exception("AstrBar WebSocket connection failed: %s", exc)
             await websocket.close(code=1011, message=b"server error")
         finally:
+            if replay is not None:
+                replay.cancel()
+                await asyncio.gather(replay, return_exceptions=True)
             if connection:
                 await self.connections.unregister(connection)
         return websocket
+
+    async def _queue_replay(self, connection: AstrBarConnection, sessions: set[str]) -> None:
+        if sessions:
+            through = await self.storage.delivery_high_water()
+            connection.replay_queue.put_nowait((sessions, through))
+
+    async def _replay(self, connection: AstrBarConnection) -> None:
+        try:
+            while True:
+                sessions, through = await connection.replay_queue.get()
+                await self.connections.replay_pending(connection, sessions, through=through)
+        except Exception:
+            logger.exception("AstrBar offline replay failed")
+            await connection.close(code=1011, message=b"offline replay failed")
 
     async def _handle_client_event(
         self,
@@ -200,12 +218,15 @@ class AstrBarGateway:
                     )
                     if not session_id:
                         raise ProtocolValidationError("session.bind requires session_id")
-                    self.connections.bind_session(connection, session_id)
-                    await self.connections.replay_pending(connection)
+                    if session_id not in connection.sessions:
+                        self.connections.bind_session(connection, session_id)
+                        await self._queue_replay(connection, {session_id})
                 case "message.send":
                     if not envelope.session_id:
                         raise ProtocolValidationError("message.send requires session_id")
-                    self.connections.bind_session(connection, envelope.session_id)
+                    if envelope.session_id not in connection.sessions:
+                        self.connections.bind_session(connection, envelope.session_id)
+                        await self._queue_replay(connection, {envelope.session_id})
                     await connection.send(
                         Envelope.create(
                             "message.accepted",

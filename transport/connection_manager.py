@@ -113,30 +113,46 @@ class ConnectionManager:
                 sent += 1
         return sent
 
-    async def replay_pending(self, connection: AstrBarConnection) -> int:
-        rows = await self.storage.pending_deliveries(
-            device_id=connection.device_id,
-            sessions=connection.sessions,
-        )
+    async def replay_pending(
+        self, connection: AstrBarConnection, sessions: set[str] | None = None,
+        *, through: int | None = None,
+    ) -> int:
+        targets = set(connection.sessions if sessions is None else sessions)
+        if not targets:
+            return 0
+        if through is None:
+            through = await self.storage.delivery_high_water()
+        after = None
         sent = 0
-        for row in rows:
-            try:
-                envelope = Envelope.from_dict(row["envelope"])
-                envelope.payload = {
-                    **envelope.payload,
-                    "delivery": {
-                        **dict(envelope.payload.get("delivery") or {}),
-                        "replayed": True,
-                    },
-                }
-                await connection.send(envelope)
-                await self.storage.increment_delivery_attempt(
-                    envelope.id,
-                    row["device_id"],
-                )
-                sent += 1
-            except Exception as exc:
-                logger.warning("Failed to replay AstrBar event %s: %s", row["event_id"], exc)
+        while not connection.websocket.closed:
+            rows = await self.storage.pending_deliveries(
+                device_id=connection.device_id, sessions=targets,
+                through=through, after=after,
+            )
+            if not rows:
+                break
+            # Advance even if a malformed envelope cannot be delivered.
+            after = rows[-1]["cursor"]
+            for row in rows:
+                if connection.websocket.closed:
+                    return sent
+                try:
+                    envelope = Envelope.from_dict(row["envelope"])
+                    envelope.payload = {
+                        **envelope.payload,
+                        "delivery": {
+                            **dict(envelope.payload.get("delivery") or {}),
+                            "replayed": True,
+                        },
+                    }
+                    await connection.send(envelope)
+                    await self.storage.increment_delivery_attempt(
+                        envelope.id,
+                        row["device_id"],
+                    )
+                    sent += 1
+                except Exception as exc:
+                    logger.warning("Failed to replay AstrBar event %s: %s", row["event_id"], exc)
         return sent
 
     async def acknowledge(self, event_id: str, device_id: str) -> None:
